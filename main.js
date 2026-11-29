@@ -4675,9 +4675,7 @@
   function initArticleToc() {
     document.querySelectorAll('[data-toc-wrap]').forEach((root) => {
       const contentEl = root.querySelector('[data-toc-content]');
-      const listEl = root.querySelector('[data-toc-list]');
-      const templateLink = listEl && listEl.querySelector('[data-toc-link]');
-      if (!contentEl || !listEl || !templateLink) return;
+      if (!contentEl || !root.querySelector('[data-toc-list] [data-toc-link]')) return;
 
       const levels = (root.getAttribute('data-toc-levels') || 'h2,h3')
         .split(',')
@@ -4731,20 +4729,36 @@
         return;
       }
 
-      const tocLinks = headings.map((heading) => {
+      headings.forEach((heading) => {
         if (!heading.id) heading.id = slugify(heading.textContent.trim());
-        const clone = templateLink.cloneNode(true);
-        const textTarget = clone.querySelector('[data-toc-text]') || clone;
-        textTarget.textContent = heading.textContent.trim();
-        clone.href = '#' + heading.id;
-        clone.removeAttribute('data-toc-link');
-        clone.setAttribute('data-toc-item', '');
-        clone.setAttribute('data-toc-depth', heading.tagName.charAt(1));
-        listEl.appendChild(clone);
-        return clone;
       });
-      templateLink.remove();
-      const rail = articleTocRail(listEl, tocLinks);
+
+      // Elke [data-toc-list] krijgt dezelfde links (bijv. de zijbalk met lijn en de genummerde lijst bovenin).
+      // data-toc-rail: de lijn ernaast; [data-toc-num] in de sjabloonlink krijgt 01, 02, ...
+      const lists = [];
+      root.querySelectorAll('[data-toc-list]').forEach((listEl) => {
+        const templateLink = listEl.querySelector('[data-toc-link]');
+        if (!templateLink) return;
+        let h2Count = 0; // nummers tellen alleen de hoofdstukken (H2); de genummerde lijst verbergt H3's via CSS
+        const links = headings.map((heading) => {
+          if (heading.tagName === 'H2') h2Count += 1;
+          const clone = templateLink.cloneNode(true);
+          const textTarget = clone.querySelector('[data-toc-text]') || clone;
+          textTarget.textContent = heading.textContent.trim();
+          const num = clone.querySelector('[data-toc-num]');
+          if (num) num.textContent = String(h2Count).padStart(2, '0');
+          clone.href = '#' + heading.id;
+          clone.removeAttribute('data-toc-link');
+          clone.setAttribute('data-toc-item', '');
+          clone.setAttribute('data-toc-depth', heading.tagName.charAt(1));
+          listEl.appendChild(clone);
+          return clone;
+        });
+        templateLink.remove();
+        const rail = listEl.hasAttribute('data-toc-rail') ? articleTocRail(listEl, links) : null;
+        lists.push({ listEl, links, rail });
+      });
+      if (!lists.length) return;
 
       // Actief: de laatste kop die de triggerlijn voorbij is. Boven de eerste kop blijft de eerste actief;
       // helemaal onderaan de pagina licht de laatste op, ook als die kop de lijn niet haalt.
@@ -4752,9 +4766,11 @@
       function setActive(index) {
         if (index === activeIndex) return;
         activeIndex = index;
-        tocLinks.forEach((link) => link.setAttribute('data-toc-status', ''));
-        if (tocLinks[index]) tocLinks[index].setAttribute('data-toc-status', 'active');
-        rail.update();
+        lists.forEach(({ links, rail }) => {
+          links.forEach((link) => link.setAttribute('data-toc-status', ''));
+          if (links[index]) links[index].setAttribute('data-toc-status', 'active');
+          if (rail) rail.update();
+        });
       }
       function track() {
         const line = triggerPx() + 1;
@@ -4780,21 +4796,32 @@
       window.addEventListener('resize', onScroll, { passive: true });
       track();
 
-      listEl.addEventListener('click', (e) => {
-        const link = e.target.closest('[data-toc-item]');
-        if (!link) return;
-        const target = document.getElementById((link.getAttribute('href') || '').slice(1));
-        if (!target) return;
-        e.preventDefault();
-        e.stopPropagation(); // anders scrolt Webflow's eigen #-link-scroll er nog overheen (kop tegen de bovenrand)
-        if (window.lenis && typeof window.lenis.scrollTo === 'function') {
-          window.lenis.scrollTo(target, { offset: -offset });
-        } else {
-          window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - offset, behavior: 'smooth' });
-        }
-        history.replaceState(null, '', '#' + target.id);
+      lists.forEach(({ listEl }) => {
+        listEl.addEventListener('click', (e) => {
+          const link = e.target.closest('[data-toc-item]');
+          if (!link) return;
+          const target = document.getElementById((link.getAttribute('href') || '').slice(1));
+          if (!target) return;
+          e.preventDefault();
+          e.stopPropagation(); // anders scrolt Webflow's eigen #-link-scroll er nog overheen (kop tegen de bovenrand)
+          if (window.lenis && typeof window.lenis.scrollTo === 'function') {
+            window.lenis.scrollTo(target, { offset: -offset });
+          } else {
+            window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - offset, behavior: 'smooth' });
+          }
+          history.replaceState(null, '', location.search + '#' + target.id);
+        });
       });
     });
+  }
+
+  // Twee weergaven van de artikelpagina om te vergelijken (29 nov, voor Linda): standaard de zijbalk die meeloopt,
+  // met ?weergave=b de inhoudsopgave genummerd naast de titel (zoals rimbodesigns.com). CSS: Global CSS v2.
+  function initArticleLayout() {
+    const root = document.querySelector('[data-ar-article]');
+    if (!root) return;
+    const v = new URLSearchParams(location.search).get('weergave');
+    if (v) root.setAttribute('data-ar-layout', v.toLowerCase());
   }
 
   // Leestijd uit de artikeltekst: [data-read-time] krijgt "4 min lezen" (gemiddeld 220 woorden per minuut)
@@ -4845,17 +4872,67 @@
   // "Lees ook" onder een artikel ([data-related]): elke kaart krijgt zijn link uit data-slug (/nieuws/<slug>),
   // het artikel dat je leest valt weg en er blijven er maximaal 3 over (de lijst haalt er 4 op).
   function initRelatedArticles() {
+    // Elke artikelkaart (ook op /nieuws) krijgt zijn link uit data-slug
+    document.querySelectorAll('a[data-slug]').forEach((card) => {
+      card.setAttribute('href', '/nieuws/' + card.getAttribute('data-slug'));
+    });
     document.querySelectorAll('[data-related]').forEach((root) => {
       const current = location.pathname.replace(/\/$/, '');
       let shown = 0;
       root.querySelectorAll('[data-slug]').forEach((card) => {
-        const href = '/nieuws/' + card.getAttribute('data-slug');
-        card.setAttribute('href', href);
         const item = card.closest('.w-dyn-item') || card;
-        if (href === current || shown >= 3) item.remove();
+        if (card.getAttribute('href') === current || shown >= 3) item.remove();
         else shown += 1;
       });
     });
+  }
+
+  // Overzicht /nieuws ([data-news]): categoriefilter zonder herladen.
+  // Knoppen [data-filter="<categorie-slug>"] (of "alle"), kaarten [data-category="<categorie-slug>"] in [data-news-grid].
+  // Bij "Alle" staat het uitgelichte artikel groot bovenaan ([data-news-featured]) en niet nog eens in het raster;
+  // bij een categorie verdwijnt het grote blok en toont het raster alles uit die categorie. ?categorie=<slug> werkt ook.
+  function initNewsFilter() {
+    const root = document.querySelector('[data-news]');
+    if (!root) return;
+    const buttons = Array.from(root.querySelectorAll('[data-filter]'));
+    const featured = root.querySelector('[data-news-featured]');
+    const featuredCard = featured && featured.querySelector('[data-slug]');
+    const featuredSlug = featuredCard ? featuredCard.getAttribute('data-slug') : null;
+    const cards = Array.from(root.querySelectorAll('[data-news-grid] [data-slug]'));
+    const count = root.querySelector('[data-news-count]');
+    const empty = root.querySelector('[data-news-empty]');
+
+    function apply(filter, push) {
+      let shown = 0;
+      cards.forEach((card) => {
+        const item = card.closest('.w-dyn-item') || card;
+        const visible = filter === 'alle'
+          ? card.getAttribute('data-slug') !== featuredSlug
+          : card.getAttribute('data-category') === filter;
+        item.style.display = visible ? '' : 'none';
+        if (visible) shown += 1;
+      });
+      if (featured) featured.style.display = filter === 'alle' && featuredSlug ? '' : 'none';
+      const total = shown + (filter === 'alle' && featuredSlug ? 1 : 0);
+      if (count) count.textContent = total + (total === 1 ? ' artikel' : ' artikelen');
+      if (empty) empty.style.display = total ? 'none' : 'block';
+      buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-filter') === filter)));
+      if (push) {
+        const url = new URL(location.href);
+        if (filter === 'alle') url.searchParams.delete('categorie');
+        else url.searchParams.set('categorie', filter);
+        history.replaceState(null, '', url);
+      }
+    }
+
+    buttons.forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        apply(b.getAttribute('data-filter'), true);
+      });
+    });
+    const start = new URLSearchParams(location.search).get('categorie');
+    apply(start && buttons.some((b) => b.getAttribute('data-filter') === start) ? start : 'alle', false);
   }
 
   // ---------- Start ----------
@@ -4900,6 +4977,8 @@
       initOoMap,
       initNlDate,
       initRelatedArticles,
+      initNewsFilter,
+      initArticleLayout,
       initArticleToc,
       initReadTime,
       initCopyLink,
