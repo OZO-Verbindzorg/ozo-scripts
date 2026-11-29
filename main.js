@@ -4786,6 +4786,7 @@
         const target = document.getElementById((link.getAttribute('href') || '').slice(1));
         if (!target) return;
         e.preventDefault();
+        e.stopPropagation(); // anders scrolt Webflow's eigen #-link-scroll er nog overheen (kop tegen de bovenrand)
         if (window.lenis && typeof window.lenis.scrollTo === 'function') {
           window.lenis.scrollTo(target, { offset: -offset });
         } else {
