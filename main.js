@@ -4855,7 +4855,26 @@
           label.textContent = 'Link gekopieerd';
           setTimeout(() => (label.textContent = original), 2000);
         };
-        if (navigator.clipboard) navigator.clipboard.writeText(url).then(done, () => {});
+        // Oude manier als de browser de klembord-API niet toestaat (oudere Safari, ingesloten vensters)
+        const fallback = () => {
+          const ta = document.createElement('textarea');
+          ta.value = url;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          let ok = false;
+          try {
+            ok = document.execCommand('copy');
+          } catch (err) {
+            ok = false;
+          }
+          ta.remove();
+          if (ok) done();
+        };
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(url).then(done, fallback);
+        else fallback();
       });
     });
   }
