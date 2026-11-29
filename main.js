@@ -4911,8 +4911,9 @@
   // data-filter-name-match = "multi"): knoppen [data-filter-target] ("all", "reset" of een categorie-slug), kaarten
   // [data-filter-name] die hun categorie ophalen uit [data-filter-name-collect]. Een artikel toont als het één van de
   // gekozen categorieën heeft. Staten (active / transition-out / not-active) staan in Global CSS v2.
-  // Eigen toevoegingen: het uitgelichte artikel ([data-news-featured]) blijft altijd bovenaan staan en komt niet nog
-  // eens in het raster; een categorie zonder artikelen krijgt geen knop; "x van y" ([data-filter-count]);
+  // Eigen toevoegingen: het uitgelichte artikel ([data-news-featured]) blijft altijd bovenaan staan; in het raster
+  // alleen bij een passend filter (als eerste, met badge); een categorie zonder artikelen krijgt geen knop;
+  // teller over alle artikelen ("4 artikelen" / "2 van 4 artikelen");
   // ?categorie=a,b zet die filters bij het openen aan.
   function initNewsFilter() {
     const transitionDelay = 300;
@@ -4920,14 +4921,17 @@
       const targetMatch = (group.getAttribute('data-filter-target-match') || 'multi').trim().toLowerCase();
       const nameMatch = (group.getAttribute('data-filter-name-match') || 'multi').trim().toLowerCase();
 
-      // Het uitgelichte artikel staat al groot bovenaan: uit het raster halen
+      // Het uitgelichte artikel staat altijd groot bovenaan. In het raster staat het alleen als er gefilterd wordt én het
+      // bij de gekozen categorie hoort: dan als eerste kaart, met de badge "Uitgelicht" (.ar-badge, standaard verborgen).
       const featured = group.querySelector('[data-news-featured] [data-slug]');
+      let featuredItem = null;
       if (featured) {
         group.querySelectorAll('[data-filter-name] [data-slug]').forEach((card) => {
-          if (card.getAttribute('data-slug') === featured.getAttribute('data-slug')) {
-            const item = card.closest('[data-filter-name]');
-            if (item) item.remove();
-          }
+          if (card.getAttribute('data-slug') !== featured.getAttribute('data-slug')) return;
+          featuredItem = card.closest('[data-filter-name]');
+          if (featuredItem && featuredItem.parentNode) featuredItem.parentNode.prepend(featuredItem);
+          const badge = card.querySelector('.ar-badge');
+          if (badge) badge.style.display = 'inline-block';
         });
       }
 
@@ -5002,15 +5006,21 @@
         return selected.some((t) => tokens.has(t)); // OF: één van de gekozen
       }
 
-      const shownEls = group.querySelectorAll('[data-filter-count="shown"]');
-      const totalEls = group.querySelectorAll('[data-filter-count="total"]');
+      // In het raster: zonder filter alles behalve het uitgelichte artikel (dat staat al bovenaan), met filter wat past
+      const isShown = (el) => (hasRealActive() ? itemMatches(el) : el !== featuredItem);
+
+      // Teller over álle artikelen (ook het uitgelichte): "4 artikelen", of met filter "2 van 4 artikelen"
+      const countEl = (group.querySelector('[data-filter-count="shown"]') || {}).parentNode;
       const empty = group.querySelector('[data-news-empty]');
       function showCount() {
-        const n = items.filter((el) => itemMatches(el)).length;
-        shownEls.forEach((s) => (s.textContent = n));
-        totalEls.forEach((s) => (s.textContent = items.length));
-        shownEls.forEach((s) => s.parentNode && s.parentNode.setAttribute('data-filter-count-ready', ''));
-        if (empty) empty.style.display = n ? 'none' : 'block';
+        const total = items.length;
+        const n = hasRealActive() ? items.filter((el) => itemMatches(el)).length : total;
+        const word = (x) => (x === 1 ? ' artikel' : ' artikelen');
+        if (countEl) {
+          countEl.textContent = hasRealActive() ? n + ' van ' + total + word(total) : total + word(total);
+          countEl.setAttribute('data-filter-count-ready', '');
+        }
+        if (empty) empty.style.display = hasRealActive() && !n ? 'block' : 'none';
       }
 
       function syncUrl() {
@@ -5035,7 +5045,7 @@
         const delay = opts && opts.instant ? 0 : transitionDelay;
         items.forEach((el) => {
           if (el._ft) clearTimeout(el._ft);
-          const next = itemMatches(el);
+          const next = isShown(el);
           if (delay > 0) {
             if (el.getAttribute('data-filter-status') === 'active') el.setAttribute('data-filter-status', 'transition-out');
             el._ft = setTimeout(() => {
@@ -5073,7 +5083,7 @@
       });
 
       // Startstand: alles, of de categorieën uit ?categorie=a,b
-      items.forEach((el) => setItemState(el, true));
+      items.forEach((el) => setItemState(el, el !== featuredItem));
       paint('all', { instant: true });
       const start = (new URLSearchParams(location.search).get('categorie') || '').toLowerCase().split(',').filter(Boolean);
       start.forEach((t) => {
