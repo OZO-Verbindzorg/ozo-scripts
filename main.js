@@ -4887,52 +4887,181 @@
     });
   }
 
-  // Overzicht /nieuws ([data-news]): categoriefilter zonder herladen.
-  // Knoppen [data-filter="<categorie-slug>"] (of "alle"), kaarten [data-category="<categorie-slug>"] in [data-news-grid].
-  // Bij "Alle" staat het uitgelichte artikel groot bovenaan ([data-news-featured]) en niet nog eens in het raster;
-  // bij een categorie verdwijnt het grote blok en toont het raster alles uit die categorie. ?categorie=<slug> werkt ook.
+  // Overzicht /nieuws: filter met meerdere categorieën tegelijk (Osmo "Multi Filter Setup (Multi Match)",
+  // zoals rdMultiFilter op rimbodesigns.com/resources). Op de groep [data-filter-group] (met data-filter-target-match en
+  // data-filter-name-match = "multi"): knoppen [data-filter-target] ("all", "reset" of een categorie-slug), kaarten
+  // [data-filter-name] die hun categorie ophalen uit [data-filter-name-collect]. Een artikel toont als het één van de
+  // gekozen categorieën heeft. Staten (active / transition-out / not-active) staan in Global CSS v2.
+  // Eigen toevoegingen: het uitgelichte artikel ([data-news-featured]) blijft altijd bovenaan staan en komt niet nog
+  // eens in het raster; een categorie zonder artikelen krijgt geen knop; "x van y" ([data-filter-count]);
+  // ?categorie=a,b zet die filters bij het openen aan.
   function initNewsFilter() {
-    const root = document.querySelector('[data-news]');
-    if (!root) return;
-    const buttons = Array.from(root.querySelectorAll('[data-filter]'));
-    const featured = root.querySelector('[data-news-featured]');
-    const featuredCard = featured && featured.querySelector('[data-slug]');
-    const featuredSlug = featuredCard ? featuredCard.getAttribute('data-slug') : null;
-    const cards = Array.from(root.querySelectorAll('[data-news-grid] [data-slug]'));
-    const count = root.querySelector('[data-news-count]');
-    const empty = root.querySelector('[data-news-empty]');
+    const transitionDelay = 300;
+    document.querySelectorAll('[data-filter-group]').forEach((group) => {
+      const targetMatch = (group.getAttribute('data-filter-target-match') || 'multi').trim().toLowerCase();
+      const nameMatch = (group.getAttribute('data-filter-name-match') || 'multi').trim().toLowerCase();
 
-    function apply(filter, push) {
-      let shown = 0;
-      cards.forEach((card) => {
-        const item = card.closest('.w-dyn-item') || card;
-        const visible = filter === 'alle'
-          ? card.getAttribute('data-slug') !== featuredSlug
-          : card.getAttribute('data-category') === filter;
-        item.style.display = visible ? '' : 'none';
-        if (visible) shown += 1;
+      // Het uitgelichte artikel staat al groot bovenaan: uit het raster halen
+      const featured = group.querySelector('[data-news-featured] [data-slug]');
+      if (featured) {
+        group.querySelectorAll('[data-filter-name] [data-slug]').forEach((card) => {
+          if (card.getAttribute('data-slug') === featured.getAttribute('data-slug')) {
+            const item = card.closest('[data-filter-name]');
+            if (item) item.remove();
+          }
+        });
+      }
+
+      let buttons = Array.from(group.querySelectorAll('[data-filter-target]'));
+      const items = Array.from(group.querySelectorAll('[data-filter-name]'));
+
+      items.forEach((item) => {
+        const collectors = item.querySelectorAll('[data-filter-name-collect]');
+        if (!collectors.length) return;
+        const seen = new Set();
+        const tokens = [];
+        collectors.forEach((c) => {
+          let v = (c.getAttribute('data-filter-name-collect') || '').trim().toLowerCase();
+          if (!v) v = (c.textContent || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+          if (v && !seen.has(v)) {
+            seen.add(v);
+            tokens.push(v);
+          }
+        });
+        if (tokens.length) item.setAttribute('data-filter-name', tokens.join(' '));
       });
-      if (featured) featured.style.display = filter === 'alle' && featuredSlug ? '' : 'none';
-      const total = shown + (filter === 'alle' && featuredSlug ? 1 : 0);
-      if (count) count.textContent = total + (total === 1 ? ' artikel' : ' artikelen');
-      if (empty) empty.style.display = total ? 'none' : 'block';
-      buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-filter') === filter)));
-      if (push) {
+
+      const itemTokens = new Map();
+      items.forEach((el) => {
+        const raw = (el.getAttribute('data-filter-name') || '').trim().toLowerCase();
+        itemTokens.set(el, new Set(raw ? raw.split(/\s+/).filter(Boolean) : []));
+      });
+
+      // Een categorie zonder artikelen (in het raster) krijgt geen knop
+      buttons = buttons.filter((btn) => {
+        const t = (btn.getAttribute('data-filter-target') || '').trim().toLowerCase();
+        if (t === 'all' || t === 'reset') return true;
+        const used = items.some((el) => itemTokens.get(el).has(t));
+        if (!used) {
+          const item = btn.closest('.w-dyn-item') || btn;
+          item.style.display = 'none';
+        }
+        return used;
+      });
+
+      function setItemState(el, on) {
+        const next = on ? 'active' : 'not-active';
+        if (el.getAttribute('data-filter-status') !== next) {
+          el.setAttribute('data-filter-status', next);
+          el.setAttribute('aria-hidden', on ? 'false' : 'true');
+        }
+      }
+      function setButtonState(btn, on) {
+        const next = on ? 'active' : 'not-active';
+        if (btn.getAttribute('data-filter-status') !== next) {
+          btn.setAttribute('data-filter-status', next);
+          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+      }
+
+      let activeTags = targetMatch === 'single' ? null : new Set(['all']);
+      const hasRealActive = () => (targetMatch === 'single' ? activeTags !== null : activeTags.size > 0 && !activeTags.has('all'));
+      function resetAll() {
+        if (targetMatch === 'single') activeTags = null;
+        else {
+          activeTags.clear();
+          activeTags.add('all');
+        }
+      }
+
+      function itemMatches(el) {
+        if (!hasRealActive()) return true;
+        const tokens = itemTokens.get(el);
+        if (targetMatch === 'single') return tokens.has(activeTags);
+        const selected = Array.from(activeTags);
+        if (nameMatch === 'single') return selected.every((t) => tokens.has(t)); // EN: alle gekozen
+        return selected.some((t) => tokens.has(t)); // OF: één van de gekozen
+      }
+
+      const shownEls = group.querySelectorAll('[data-filter-count="shown"]');
+      const totalEls = group.querySelectorAll('[data-filter-count="total"]');
+      const empty = group.querySelector('[data-news-empty]');
+      function showCount() {
+        const n = items.filter((el) => itemMatches(el)).length;
+        shownEls.forEach((s) => (s.textContent = n));
+        totalEls.forEach((s) => (s.textContent = items.length));
+        shownEls.forEach((s) => s.parentNode && s.parentNode.setAttribute('data-filter-count-ready', ''));
+        if (empty) empty.style.display = n ? 'none' : 'block';
+      }
+
+      function syncUrl() {
         const url = new URL(location.href);
-        if (filter === 'alle') url.searchParams.delete('categorie');
-        else url.searchParams.set('categorie', filter);
+        if (hasRealActive() && targetMatch !== 'single') url.searchParams.set('categorie', Array.from(activeTags).join(','));
+        else url.searchParams.delete('categorie');
         history.replaceState(null, '', url);
       }
-    }
 
-    buttons.forEach((b) => {
-      b.addEventListener('click', (e) => {
+      function paint(rawTarget, opts) {
+        const target = (rawTarget || '').trim().toLowerCase();
+        if ((target === 'all' || target === 'reset') && !hasRealActive()) return;
+        if (target === 'all' || target === 'reset') resetAll();
+        else if (targetMatch === 'single') activeTags = target;
+        else {
+          if (activeTags.has('all')) activeTags.delete('all');
+          if (activeTags.has(target)) activeTags.delete(target);
+          else activeTags.add(target);
+          if (activeTags.size === 0) resetAll();
+        }
+
+        const delay = opts && opts.instant ? 0 : transitionDelay;
+        items.forEach((el) => {
+          if (el._ft) clearTimeout(el._ft);
+          const next = itemMatches(el);
+          if (delay > 0) {
+            if (el.getAttribute('data-filter-status') === 'active') el.setAttribute('data-filter-status', 'transition-out');
+            el._ft = setTimeout(() => {
+              setItemState(el, next);
+              el._ft = null;
+            }, delay);
+          } else {
+            setItemState(el, next);
+          }
+        });
+
+        buttons.forEach((btn) => {
+          const t = (btn.getAttribute('data-filter-target') || '').trim().toLowerCase();
+          let on = false;
+          if (t === 'all') on = !hasRealActive();
+          else if (t === 'reset') on = hasRealActive();
+          else on = targetMatch === 'single' ? activeTags === t : activeTags.has(t);
+          setButtonState(btn, on);
+        });
+        showCount();
+        if (!(opts && opts.instant)) syncUrl();
+
+        // Reset verdwijnt zelf; de focus gaat dan naar "Alle" in plaats van verloren te raken
+        if (target === 'reset' && document.activeElement && document.activeElement.getAttribute('data-filter-target') === 'reset') {
+          const allBtn = group.querySelector('[data-filter-target="all"]');
+          if (allBtn) allBtn.focus();
+        }
+      }
+
+      group.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-filter-target]');
+        if (!btn || !group.contains(btn)) return;
         e.preventDefault();
-        apply(b.getAttribute('data-filter'), true);
+        paint(btn.getAttribute('data-filter-target'));
       });
+
+      // Startstand: alles, of de categorieën uit ?categorie=a,b
+      items.forEach((el) => setItemState(el, true));
+      paint('all', { instant: true });
+      const start = (new URLSearchParams(location.search).get('categorie') || '').toLowerCase().split(',').filter(Boolean);
+      start.forEach((t) => {
+        if (buttons.some((b) => (b.getAttribute('data-filter-target') || '').toLowerCase() === t)) paint(t, { instant: true });
+      });
+      showCount();
     });
-    const start = new URLSearchParams(location.search).get('categorie');
-    apply(start && buttons.some((b) => b.getAttribute('data-filter') === start) ? start : 'alle', false);
   }
 
   // ---------- Start ----------
