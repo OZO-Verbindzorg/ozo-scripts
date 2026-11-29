@@ -4604,6 +4604,259 @@
     io.observe(root);
   }
 
+  // ---------- Nieuws: artikelpagina ----------
+
+  // "Op deze pagina" naast een artikel (naar de index van de Cloudflare-blog, overgenomen van de DFS-privacypagina's).
+  // [data-toc-wrap] bevat de lijst ([data-toc-list] met één sjabloonlink [data-toc-link]) en de rich text
+  // ([data-toc-content]). Eén link per H2/H3; de kop die je leest krijgt data-toc-status="active".
+  // Naast de links loopt één lijn (SVG) die voor een H3 in één boog naar binnen buigt: gestippeld in de lijnkleur,
+  // met daarop een paars stuk bij de sectie die je leest dat over dezelfde lijn meeschuift (CSS in Global CSS v2).
+  // {skip} in een kop laat die kop weg. Opties op [data-toc-wrap]: data-toc-levels="h2,h3", data-toc-offset="120"
+  // (px boven de kop na een klik) en data-toc-trigger="40%" (waar een kop actief wordt).
+  function articleTocRail(listEl, links) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const X = { 2: 0.5, 3: 12.5 }; // x van de lijn bij een H2- en een H3-link
+    const svgs = ['muted', 'active'].map((kind) => {
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('class', 'ar-toc_rail is-' + kind);
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS(NS, 'path');
+      path.setAttribute('fill', 'none');
+      svg.appendChild(path);
+      listEl.prepend(svg);
+      return svg;
+    });
+    listEl.classList.add('has-rail');
+    let spans = [];
+    function update() {
+      const i = links.findIndex((l) => l.getAttribute('data-toc-status') === 'active');
+      const s = spans[i];
+      svgs[1].style.clipPath = s ? 'inset(' + s.top + 'px 0 calc(100% - ' + s.bottom + 'px) 0)' : 'inset(0 0 100% 0)';
+    }
+    function draw() {
+      let d = '';
+      let width = 0;
+      let height = 0;
+      let prev = null;
+      spans = links.map((link) => {
+        const x = X[link.getAttribute('data-toc-depth')] || X[2];
+        const top = link.offsetTop + 6;
+        const bottom = link.offsetTop + link.offsetHeight - 6;
+        if (!prev) {
+          d += 'M' + x + ' ' + top + ' L' + x + ' ' + bottom;
+        } else {
+          const gap = top - prev.bottom;
+          d += ' C' + prev.x + ' ' + (prev.bottom + gap * 0.6) + ' ' + x + ' ' + (prev.bottom + gap * 0.4) + ' ' + x + ' ' + top + ' L' + x + ' ' + bottom;
+        }
+        width = Math.max(width, x + 1);
+        height = Math.max(height, bottom);
+        prev = { x, bottom };
+        return { top, bottom };
+      });
+      svgs.forEach((svg) => {
+        svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+        svg.setAttribute('width', width);
+        svg.setAttribute('height', height);
+        svg.firstChild.setAttribute('d', d);
+      });
+      update();
+    }
+    let raf = 0;
+    const redraw = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(draw);
+    };
+    if (window.ResizeObserver) new ResizeObserver(redraw).observe(listEl);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(redraw);
+    draw();
+    return { update };
+  }
+
+  function initArticleToc() {
+    document.querySelectorAll('[data-toc-wrap]').forEach((root) => {
+      const contentEl = root.querySelector('[data-toc-content]');
+      const listEl = root.querySelector('[data-toc-list]');
+      const templateLink = listEl && listEl.querySelector('[data-toc-link]');
+      if (!contentEl || !listEl || !templateLink) return;
+
+      const levels = (root.getAttribute('data-toc-levels') || 'h2,h3')
+        .split(',')
+        .map((l) => l.trim().toLowerCase())
+        .filter((l) => /^h[1-6]$/.test(l));
+      if (!levels.length) return;
+
+      const offset = parseInt(root.getAttribute('data-toc-offset'), 10) || 120;
+      const triggerAttr = root.getAttribute('data-toc-trigger') || '40%';
+      const triggerPct = /^\d+(\.\d+)?%$/.test(triggerAttr) ? parseFloat(triggerAttr) : null;
+      const triggerPx = () => (triggerPct !== null ? (window.innerHeight * triggerPct) / 100 : offset);
+      const marker = '{skip}';
+      const slugCounts = new Map();
+
+      function slugify(text) {
+        let slug = text
+          .normalize('NFD')
+          .replace(/[̀-ͯ]/g, '') // é → e, ë → e
+          .toLowerCase()
+          .replace(/[^a-z0-9\s-]/g, '')
+          .replace(/\s+/g, '-')
+          .replace(/-+/g, '-')
+          .replace(/^-|-$/g, '');
+        if (!slug) slug = 'sectie';
+        const count = slugCounts.get(slug) || 0;
+        slugCounts.set(slug, count + 1);
+        return count === 0 ? slug : slug + '-' + (count + 1);
+      }
+
+      function stripMarker(el) {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+          if (node.textContent.includes(marker)) node.textContent = node.textContent.replace(marker, '').trim();
+        }
+      }
+
+      const headings = [];
+      contentEl.querySelectorAll(levels.join(', ')).forEach((heading) => {
+        if (heading.hasAttribute('data-toc-ignore')) return;
+        if (heading.textContent.includes(marker)) {
+          stripMarker(heading);
+          return;
+        }
+        if (heading.textContent.trim()) headings.push(heading);
+      });
+
+      // Geen koppen: de hele index verdwijnt en de tekst staat er alleen
+      if (!headings.length) {
+        root.setAttribute('data-toc-empty', '');
+        return;
+      }
+
+      const tocLinks = headings.map((heading) => {
+        if (!heading.id) heading.id = slugify(heading.textContent.trim());
+        const clone = templateLink.cloneNode(true);
+        const textTarget = clone.querySelector('[data-toc-text]') || clone;
+        textTarget.textContent = heading.textContent.trim();
+        clone.href = '#' + heading.id;
+        clone.removeAttribute('data-toc-link');
+        clone.setAttribute('data-toc-item', '');
+        clone.setAttribute('data-toc-depth', heading.tagName.charAt(1));
+        listEl.appendChild(clone);
+        return clone;
+      });
+      templateLink.remove();
+      const rail = articleTocRail(listEl, tocLinks);
+
+      // Actief: de laatste kop die de triggerlijn voorbij is. Boven de eerste kop blijft de eerste actief;
+      // helemaal onderaan de pagina licht de laatste op, ook als die kop de lijn niet haalt.
+      let activeIndex = -1;
+      function setActive(index) {
+        if (index === activeIndex) return;
+        activeIndex = index;
+        tocLinks.forEach((link) => link.setAttribute('data-toc-status', ''));
+        if (tocLinks[index]) tocLinks[index].setAttribute('data-toc-status', 'active');
+        rail.update();
+      }
+      function track() {
+        const line = triggerPx() + 1;
+        let index = 0;
+        headings.forEach((heading, i) => {
+          if (heading.getBoundingClientRect().top <= line) index = i;
+        });
+        const doc = document.documentElement;
+        const atBottom = window.scrollY > 0 && window.scrollY + window.innerHeight >= doc.scrollHeight - 2;
+        if (atBottom && contentEl.getBoundingClientRect().bottom <= window.innerHeight) index = headings.length - 1;
+        setActive(index);
+      }
+      let ticking = false;
+      const onScroll = () => {
+        if (ticking) return;
+        ticking = true;
+        requestAnimationFrame(() => {
+          ticking = false;
+          track();
+        });
+      };
+      window.addEventListener('scroll', onScroll, { passive: true });
+      window.addEventListener('resize', onScroll, { passive: true });
+      track();
+
+      listEl.addEventListener('click', (e) => {
+        const link = e.target.closest('[data-toc-item]');
+        if (!link) return;
+        const target = document.getElementById((link.getAttribute('href') || '').slice(1));
+        if (!target) return;
+        e.preventDefault();
+        if (window.lenis && typeof window.lenis.scrollTo === 'function') {
+          window.lenis.scrollTo(target, { offset: -offset });
+        } else {
+          window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - offset, behavior: 'smooth' });
+        }
+        history.replaceState(null, '', '#' + target.id);
+      });
+    });
+  }
+
+  // Leestijd uit de artikeltekst: [data-read-time] krijgt "4 min lezen" (gemiddeld 220 woorden per minuut)
+  function initReadTime() {
+    document.querySelectorAll('[data-read-time]').forEach((el) => {
+      const src = document.querySelector(el.getAttribute('data-read-time') || '[data-toc-content]');
+      if (!src) return;
+      const words = src.textContent.trim().split(/\s+/).filter(Boolean).length;
+      el.textContent = Math.max(1, Math.round(words / 220)) + ' min lezen';
+    });
+  }
+
+  // Delen onder het artikel: [data-share="linkedin"] en [data-share="email"] krijgen de paginalink,
+  // [data-copy-link] zet hem op het klembord ("Link gekopieerd" in [data-copy-link-label])
+  function initCopyLink() {
+    const pageUrl = location.href.split('#')[0];
+    const enc = encodeURIComponent(pageUrl);
+    document.querySelectorAll('[data-share="linkedin"]').forEach((a) => {
+      a.href = 'https://www.linkedin.com/sharing/share-offsite/?url=' + enc;
+    });
+    document.querySelectorAll('[data-share="email"]').forEach((a) => {
+      a.href = 'mailto:?subject=' + encodeURIComponent(document.title) + '&body=' + enc;
+    });
+    document.querySelectorAll('[data-copy-link]').forEach((btn) => {
+      const label = btn.querySelector('[data-copy-link-label]') || btn;
+      const original = label.textContent;
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        const url = location.href.split('#')[0];
+        const done = () => {
+          label.textContent = 'Link gekopieerd';
+          setTimeout(() => (label.textContent = original), 2000);
+        };
+        if (navigator.clipboard) navigator.clipboard.writeText(url).then(done, () => {});
+      });
+    });
+  }
+
+  // Datums uit het CMS in het Nederlands: [data-nl-date] ("November 24, 2026" → "24 november 2026")
+  function initNlDate() {
+    const fmt = new Intl.DateTimeFormat('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' });
+    document.querySelectorAll('[data-nl-date]').forEach((el) => {
+      const d = new Date(el.textContent.trim());
+      if (!isNaN(d)) el.textContent = fmt.format(d);
+    });
+  }
+
+  // "Lees ook" onder een artikel ([data-related]): elke kaart krijgt zijn link uit data-slug (/nieuws/<slug>),
+  // het artikel dat je leest valt weg en er blijven er maximaal 3 over (de lijst haalt er 4 op).
+  function initRelatedArticles() {
+    document.querySelectorAll('[data-related]').forEach((root) => {
+      const current = location.pathname.replace(/\/$/, '');
+      let shown = 0;
+      root.querySelectorAll('[data-slug]').forEach((card) => {
+        const href = '/nieuws/' + card.getAttribute('data-slug');
+        card.setAttribute('href', href);
+        const item = card.closest('.w-dyn-item') || card;
+        if (href === current || shown >= 3) item.remove();
+        else shown += 1;
+      });
+    });
+  }
+
   // ---------- Start ----------
 
   function init() {
@@ -4644,6 +4897,11 @@
       initHpVideo,
       initHpGo,
       initOoMap,
+      initNlDate,
+      initRelatedArticles,
+      initArticleToc,
+      initReadTime,
+      initCopyLink,
     };
     Object.keys(parts).forEach((name) => {
       try {
