@@ -4985,8 +4985,8 @@
   // data-filter-name-match = "multi"): knoppen [data-filter-target] ("all", "reset" of een categorie-slug), kaarten
   // [data-filter-name] die hun categorie ophalen uit [data-filter-name-collect]. Een artikel toont als het één van de
   // gekozen categorieën heeft. Staten (active / transition-out / not-active) staan in Global CSS v2.
-  // Eigen toevoegingen: het uitgelichte artikel ([data-news-featured]) blijft altijd bovenaan staan; in het raster
-  // alleen bij een passend filter (als eerste, met badge); een categorie zonder artikelen krijgt geen knop;
+  // Eigen toevoegingen: de artikelen die bovenaan al groot staan ([data-news-top], de "Krant") laat het raster zonder
+  // filter weg; met een filter staan ze er gewoon tussen; een categorie zonder artikelen krijgt geen knop;
   // teller over alle artikelen ("4 artikelen" / "2 van 4 artikelen");
   // ?categorie=a,b zet die filters bij het openen aan.
   function initNewsFilter() {
@@ -4997,17 +4997,19 @@
 
       // Het uitgelichte artikel staat altijd groot bovenaan. In het raster staat het alleen als er gefilterd wordt én het
       // bij de gekozen categorie hoort: dan als eerste kaart, met de badge "Uitgelicht" (.ar-badge, standaard verborgen).
-      const featured = group.querySelector('[data-news-featured] [data-slug]');
-      let featuredItem = null;
-      if (featured) {
-        group.querySelectorAll('[data-filter-name] [data-slug]').forEach((card) => {
-          if (card.getAttribute('data-slug') !== featured.getAttribute('data-slug')) return;
-          featuredItem = card.closest('[data-filter-name]');
-          if (featuredItem && featuredItem.parentNode) featuredItem.parentNode.prepend(featuredItem);
-          const badge = card.querySelector('.ar-badge');
-          if (badge) badge.style.display = 'inline-block';
-        });
-      }
+      // Bovenaan staan de nieuwste artikelen al (de "Krant": [data-news-top], of het oude [data-news-featured]).
+      // Zonder filter laat het raster die weg; met een filter staan ze er gewoon tussen als ze passen.
+      const topSlugs = new Set(
+        Array.from(document.querySelectorAll('[data-news-top] [data-slug], [data-news-featured] [data-slug]'))
+          .map((c) => c.getAttribute('data-slug'))
+          .filter(Boolean)
+      );
+      const topItems = new Set();
+      group.querySelectorAll('[data-filter-name] [data-slug]').forEach((card) => {
+        if (!topSlugs.has(card.getAttribute('data-slug'))) return;
+        const item = card.closest('[data-filter-name]');
+        if (item) topItems.add(item);
+      });
 
       let buttons = Array.from(group.querySelectorAll('[data-filter-target]'));
       const items = Array.from(group.querySelectorAll('[data-filter-name]'));
@@ -5081,7 +5083,7 @@
       }
 
       // In het raster: zonder filter alles behalve het uitgelichte artikel (dat staat al bovenaan), met filter wat past
-      const isShown = (el) => (hasRealActive() ? itemMatches(el) : el !== featuredItem);
+      const isShown = (el) => (hasRealActive() ? itemMatches(el) : !topItems.has(el));
 
       // Teller over álle artikelen (ook het uitgelichte): "4 artikelen", of met filter "2 van 4 artikelen"
       const countEl = (group.querySelector('[data-filter-count="shown"]') || {}).parentNode;
@@ -5157,7 +5159,7 @@
       });
 
       // Startstand: alles, of de categorieën uit ?categorie=a,b
-      items.forEach((el) => setItemState(el, el !== featuredItem));
+      items.forEach((el) => setItemState(el, !topItems.has(el)));
       paint('all', { instant: true });
       const start = (new URLSearchParams(location.search).get('categorie') || '').toLowerCase().split(',').filter(Boolean);
       start.forEach((t) => {
@@ -5165,6 +5167,62 @@
       });
       showCount();
     });
+  }
+
+  // /nieuws in kleur: elke kaart (en elk filter) haalt de kleur van zijn categorie uit het CMS
+  // (Categorieën → Kaartkleur/Accentkleur, als hexcode). data-cc → --cc (vlak), data-cd → --cd (stip, cijfer).
+  // Leeg of ongeldig? Dan vallen de classes terug op lila/paars.
+  function initNewsColors() {
+    const hex = (v) => {
+      const t = String(v || '').trim().replace(/^#?/, '#');
+      return /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(t) ? t : '';
+    };
+    document.querySelectorAll('[data-cc], [data-cd]').forEach((el) => {
+      const cc = hex(el.getAttribute('data-cc'));
+      const cd = hex(el.getAttribute('data-cd'));
+      if (cc) el.style.setProperty('--cc', cc);
+      if (cd) el.style.setProperty('--cd', cd);
+    });
+  }
+
+  // /nieuws "Krant": het grote artikel ([data-news-lead]) is het nieuwste. De lijst ernaast ([data-news-side]) haalt alles
+  // op; hier blijven de twee nieuwste over die niet al groot staan (op data-date), genummerd 02 en 03.
+  function initNewsTop() {
+    const side = document.querySelector('[data-news-side]');
+    if (!side) return;
+    const leadCard = document.querySelector('[data-news-lead] [data-slug]');
+    const leadSlug = leadCard ? leadCard.getAttribute('data-slug') : '';
+    const items = Array.from(side.querySelectorAll('.w-dyn-item'));
+    if (!items.length) return;
+    const time = (item) => {
+      const card = item.querySelector('[data-date]');
+      const t = card ? new Date(card.getAttribute('data-date')).getTime() : NaN;
+      return isNaN(t) ? 0 : t;
+    };
+    const keep = items
+      .filter((item) => {
+        const card = item.querySelector('[data-slug]');
+        return !card || card.getAttribute('data-slug') !== leadSlug;
+      })
+      .sort((a, b) => time(b) - time(a))
+      .slice(0, 2);
+    items.forEach((item) => {
+      if (keep.indexOf(item) === -1) item.remove();
+    });
+    const list = keep.length ? keep[0].parentNode : null;
+    keep.forEach((item, i) => {
+      if (list) list.appendChild(item);
+      const num = item.querySelector('.nw-row_num');
+      if (num) num.textContent = '0' + (i + 2);
+    });
+  }
+
+  // Optie voor Linda: /nieuws?kaart=verhaal toont de kaarten als "Verhaal in kleur" (stijl E) in plaats van de kleurkaarten (D)
+  function initNewsCardStyle() {
+    const root = document.querySelector('[data-news]');
+    if (!root) return;
+    const v = (new URLSearchParams(location.search).get('kaart') || '').toLowerCase();
+    if (v === 'verhaal' || v === 'e') root.setAttribute('data-kaart', 'verhaal');
   }
 
   // ---------- Start ----------
@@ -5210,6 +5268,9 @@
       initArticleSchema,
       initNlDate,
       initRelatedArticles,
+      initNewsColors,
+      initNewsTop,
+      initNewsCardStyle,
       initNewsFilter,
       initArticleLayout,
       initArticleToc,
