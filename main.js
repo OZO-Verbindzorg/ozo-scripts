@@ -5010,6 +5010,8 @@
         const item = card.closest('[data-filter-name]');
         if (item) topItems.add(item);
       });
+      // Zolang er weinig artikelen zijn (minder dan 3 over na de Krant), toont "Alle artikelen" gewoon alles
+      if (group.querySelectorAll('[data-filter-name]').length - topItems.size < 3) topItems.clear();
 
       let buttons = Array.from(group.querySelectorAll('[data-filter-target]'));
       const items = Array.from(group.querySelectorAll('[data-filter-name]'));
@@ -5217,6 +5219,21 @@
     });
   }
 
+  // Lijsten met [data-news-sort] (de stijlopties onder op /nieuws) op datum zetten, nieuwste eerst (data-date op de kaart)
+  function initNewsSortLists() {
+    document.querySelectorAll('[data-news-sort]').forEach((root) => {
+      const items = Array.from(root.querySelectorAll('.w-dyn-item'));
+      if (!items.length) return;
+      const time = (item) => {
+        const el = item.querySelector('[data-date]');
+        const t = el ? new Date(el.getAttribute('data-date')).getTime() : NaN;
+        return isNaN(t) ? 0 : t;
+      };
+      const list = items[0].parentNode;
+      items.sort((a, b) => time(b) - time(a)).forEach((item) => list.appendChild(item));
+    });
+  }
+
   // Optie voor Linda: /nieuws?kaart=verhaal toont de kaarten als "Verhaal in kleur" (stijl E) in plaats van de kleurkaarten (D)
   function initNewsCardStyle() {
     const root = document.querySelector('[data-news]');
@@ -5271,6 +5288,7 @@
       initNewsColors,
       initNewsTop,
       initNewsCardStyle,
+      initNewsSortLists,
       initNewsFilter,
       initArticleLayout,
       initArticleToc,
