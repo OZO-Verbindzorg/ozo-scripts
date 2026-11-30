@@ -4879,6 +4879,61 @@
     });
   }
 
+  // Structured data (schema.org BlogPosting) voor elk artikel, automatisch uit de pagina zelf: titel, samenvatting
+  // (meta description), coverfoto, datum, auteur en OZO als uitgever. Linda hoeft er niets voor te doen.
+  // Moet vóór initNlDate draaien: die zet de Engelse CMS-datum om naar Nederlands.
+  function initArticleSchema() {
+    const root = document.querySelector('[data-ar-article]');
+    if (!root || document.querySelector('script[data-ozo-schema]')) return;
+    const text = (sel) => {
+      const el = root.querySelector(sel);
+      return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+    };
+    const headline = text('.ar-title');
+    if (!headline) return;
+    const months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+    const m = text('.ar-kicker[data-nl-date]').toLowerCase().match(/([a-z]+)\s+(\d{1,2}),\s*(\d{4})/);
+    const pad = (n) => String(n).padStart(2, '0');
+    const date = m && months.indexOf(m[1]) > -1 ? m[3] + '-' + pad(months.indexOf(m[1]) + 1) + '-' + pad(m[2]) : '';
+    const meta = document.querySelector('meta[name="description"]');
+    const cover = root.querySelector('.ar-cover_img');
+    const url = 'https://www.ozoverbindzorg.nl' + location.pathname.replace(/\/$/, '');
+    const data = {
+      '@context': 'https://schema.org',
+      '@type': 'BlogPosting',
+      headline: headline,
+      description: meta ? meta.getAttribute('content') : '',
+      inLanguage: 'nl-NL',
+      mainEntityOfPage: { '@type': 'WebPage', '@id': url },
+      url: url,
+      publisher: {
+        '@type': 'Organization',
+        name: 'OZO verbindzorg',
+        url: 'https://www.ozoverbindzorg.nl',
+      },
+    };
+    if (cover && cover.src) data.image = [cover.src];
+    if (date) data.datePublished = date;
+    const author = text('.ar-author_name');
+    if (author) data.author = { '@type': 'Person', name: author, worksFor: { '@type': 'Organization', name: 'OZO verbindzorg' } };
+    const crumbs = {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://www.ozoverbindzorg.nl/' },
+        { '@type': 'ListItem', position: 2, name: 'Nieuws & updates', item: 'https://www.ozoverbindzorg.nl/nieuws' },
+        { '@type': 'ListItem', position: 3, name: headline, item: url },
+      ],
+    };
+    [data, crumbs].forEach((obj) => {
+      const s = document.createElement('script');
+      s.type = 'application/ld+json';
+      s.setAttribute('data-ozo-schema', '');
+      s.textContent = JSON.stringify(obj);
+      document.head.appendChild(s);
+    });
+  }
+
   // Datums uit het CMS in het Nederlands: [data-nl-date] ("November 24, 2026" → "24 november 2026")
   function initNlDate() {
     const fmt = new Intl.DateTimeFormat('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -5133,6 +5188,7 @@
       initHpVideo,
       initHpGo,
       initOoMap,
+      initArticleSchema,
       initNlDate,
       initRelatedArticles,
       initNewsFilter,
