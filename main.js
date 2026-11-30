@@ -4985,8 +4985,9 @@
   // data-filter-name-match = "multi"): knoppen [data-filter-target] ("all", "reset" of een categorie-slug), kaarten
   // [data-filter-name] die hun categorie ophalen uit [data-filter-name-collect]. Een artikel toont als het één van de
   // gekozen categorieën heeft. Staten (active / transition-out / not-active) staan in Global CSS v2.
-  // Eigen toevoegingen: de artikelen die bovenaan al groot staan ([data-news-top], de "Krant") laat het raster zonder
-  // filter weg; met een filter staan ze er gewoon tussen; een categorie zonder artikelen krijgt geen knop;
+  // Eigen toevoegingen: het uitgelichte artikel ([data-news-featured]) staat groot bovenaan en het raster laat het zonder
+  // filter weg; met een passend filter staat het als eerste in de resultaten, met de sticker "Uitgelicht";
+  // een categorie zonder artikelen krijgt geen knop;
   // teller over alle artikelen ("4 artikelen" / "2 van 4 artikelen");
   // ?categorie=a,b zet die filters bij het openen aan.
   function initNewsFilter() {
@@ -5010,8 +5011,14 @@
         const item = card.closest('[data-filter-name]');
         if (item) topItems.add(item);
       });
-      // Zolang er weinig artikelen zijn (minder dan 3 over na de Krant), toont "Alle artikelen" gewoon alles
+      // Zolang er weinig artikelen zijn (minder dan 3 over na het grote artikel), toont "Alle artikelen" gewoon alles
       if (group.querySelectorAll('[data-filter-name]').length - topItems.size < 3) topItems.clear();
+      // Met een filter staat het uitgelichte artikel als eerste in de resultaten, met de sticker "Uitgelicht" (.ar-badge)
+      topItems.forEach((item) => {
+        if (item.parentNode) item.parentNode.prepend(item);
+        const badge = item.querySelector('.ar-badge');
+        if (badge) badge.style.display = 'inline-block';
+      });
 
       let buttons = Array.from(group.querySelectorAll('[data-filter-target]'));
       const items = Array.from(group.querySelectorAll('[data-filter-name]'));
