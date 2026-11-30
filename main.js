@@ -4845,15 +4845,34 @@
     document.querySelectorAll('[data-share="email"]').forEach((a) => {
       a.href = 'mailto:?subject=' + encodeURIComponent(document.title) + '&body=' + enc;
     });
+    document.querySelectorAll('[data-share="whatsapp"]').forEach((a) => {
+      const title = (document.querySelector('h1') || {}).textContent || document.title;
+      a.href = 'https://wa.me/?text=' + encodeURIComponent(title.trim() + ' ' + pageUrl);
+    });
+    document.querySelectorAll('[data-share="facebook"]').forEach((a) => {
+      a.href = 'https://www.facebook.com/sharer/sharer.php?u=' + enc;
+    });
+    // Deelknoppen naar andere sites openen in een nieuw tabblad
+    document.querySelectorAll('[data-share="linkedin"],[data-share="whatsapp"],[data-share="facebook"]').forEach((a) => {
+      a.target = '_blank';
+      a.rel = 'noopener';
+    });
     document.querySelectorAll('[data-copy-link]').forEach((btn) => {
-      const label = btn.querySelector('[data-copy-link-label]') || btn;
-      const original = label.textContent;
+      // Knop met tekst: de tekst wisselt. Alleen een icoon: data-copied="true" toont een tooltip (Global CSS v2)
+      const label = btn.querySelector('[data-copy-link-label]');
+      const original = label ? label.textContent : '';
+      let timer;
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         const url = location.href.split('#')[0];
         const done = () => {
-          label.textContent = 'Link gekopieerd';
-          setTimeout(() => (label.textContent = original), 2000);
+          if (label) label.textContent = 'Link gekopieerd';
+          btn.setAttribute('data-copied', 'true');
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            if (label) label.textContent = original;
+            btn.removeAttribute('data-copied');
+          }, 2000);
         };
         // Oude manier als de browser de klembord-API niet toestaat (oudere Safari, ingesloten vensters)
         const fallback = () => {
