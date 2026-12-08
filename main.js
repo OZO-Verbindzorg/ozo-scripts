@@ -5258,6 +5258,42 @@
     });
   }
 
+  // Doelgroeppagina's: "Laatste nieuws" met de artikelen die voor deze doelgroep relevant zijn.
+  // [data-relevant-articles data-audience="<slug uit Doelgroepen>" data-max="2"] bevat een lijst met alle artikelen;
+  // elke kaart [data-ra-card] heeft naast zich een verborgen lijstje [data-ra-audience] met de slugs uit "Relevant voor".
+  // Eerst de passende artikelen (nieuwste eerst), aangevuld met het nieuwste andere nieuws tot data-max. Zo is de sectie
+  // nooit leeg. Het label [data-ra-eyebrow] ("Voor mantelzorgers") staat er alleen als er echt iets passends tussen zit.
+  function initRelevantArticles() {
+    document.querySelectorAll('[data-relevant-articles]').forEach((root) => {
+      const cards = Array.from(root.querySelectorAll('[data-ra-card]'));
+      if (!cards.length) return;
+      const wanted = (root.getAttribute('data-audience') || '').trim().toLowerCase();
+      const max = parseInt(root.getAttribute('data-max'), 10) || 2;
+      const time = (card) => {
+        const t = new Date(card.getAttribute('data-date')).getTime();
+        return isNaN(t) ? 0 : t;
+      };
+      const rows = cards.map((card) => {
+        const item = card.closest('.w-dyn-item') || card;
+        const tags = Array.from(item.querySelectorAll('[data-ra-audience]')).map((el) =>
+          (el.getAttribute('data-ra-audience') || '').trim().toLowerCase()
+        );
+        return { item, t: time(card), match: !!wanted && tags.indexOf(wanted) !== -1 };
+      });
+      rows.sort((a, b) => b.match - a.match || b.t - a.t);
+      const keep = rows.slice(0, max);
+      const list = keep.length ? keep[0].item.parentNode : null;
+      rows.forEach((r) => {
+        if (keep.indexOf(r) === -1) r.item.remove();
+      });
+      keep.forEach((r) => list && list.appendChild(r.item));
+      const matched = keep.filter((r) => r.match).length;
+      const eyebrow = root.querySelector('[data-ra-eyebrow]');
+      if (eyebrow && !matched) eyebrow.style.display = 'none';
+      root.setAttribute('data-ra-count', String(matched));
+    });
+  }
+
   // Optie voor Linda: /nieuws?kaart=verhaal toont de kaarten als "Verhaal in kleur" (stijl E) in plaats van de kleurkaarten (D)
   function initNewsCardStyle() {
     const root = document.querySelector('[data-news]');
@@ -5309,6 +5345,7 @@
       initArticleSchema,
       initNlDate,
       initRelatedArticles,
+      initRelevantArticles,
       initNewsColors,
       initNewsTop,
       initNewsCardStyle,
