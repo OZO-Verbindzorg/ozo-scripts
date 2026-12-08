@@ -5039,6 +5039,23 @@
         if (tokens.length) item.setAttribute('data-filter-name', tokens.join(' '));
       });
 
+      // Aantal per rubriek in .nw-filter_count (direct kind van de filterknop). Telt dezelfde artikelen als "x van y";
+      // 0 = leeg, dan verbergt de CSS (:empty) het bolletje. "Alle" heeft geen teller.
+      group.querySelectorAll('.nw-filter_count').forEach((out) => {
+        const slug = (out.parentNode.getAttribute('data-filter-target') || '').trim().toLowerCase();
+        const n = slug
+          ? items.filter((el) => (el.getAttribute('data-filter-name') || '').toLowerCase().split(/\s+/).includes(slug)).length
+          : 0;
+        out.textContent = n ? String(n) : '';
+      });
+
+      // Net gekozen = eerst het vinkje; het kruisje (CSS) pas als de muis eraf is geweest of de focus weg is geweest.
+      group.querySelectorAll('.nw-filter').forEach((f) => {
+        f.addEventListener('click', () => f.setAttribute('data-nw-picked', ''));
+        f.addEventListener('pointerleave', () => f.removeAttribute('data-nw-picked'));
+        f.addEventListener('blur', () => f.removeAttribute('data-nw-picked'));
+      });
+
       const itemTokens = new Map();
       items.forEach((el) => {
         const raw = (el.getAttribute('data-filter-name') || '').trim().toLowerCase();
